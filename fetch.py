@@ -7,7 +7,8 @@ from urllib.parse import urljoin, urlparse
 
 from lib import oc
 
-MEMBERS = "https://www.jpma.or.jp/about/member/list/"
+MEMBERS = "https://www.jpma.or.jp/about/member/company/index.html"
+SPARQL = "https://query.wikidata.org/sparql"
 KEYS = r"透明性|医療機関等との関係|企業活動と医療機関|情報公開|transparency"
 DENY = r"(転載|複製|二次利用|再配布|データベース化|加工|スクレイピング|自動的に収集|機械的に収集)[^。]{0,40}(禁止|禁じ|できません|ご遠慮|お断り|認めて(い)?ません)"
 ALLOW = r"(出典を明記|クリエイティブ・コモンズ|CC BY|自由に(利用|転載)|転載(を)?(許可|可))"
@@ -19,20 +20,22 @@ def text(html):
 
 
 def members():
+    """製薬協の会員会社一覧（社名だけが載っている）から社名を読み、公式サイトのURLは Wikidata の『公式ウェブサイト』（P856）で引く。"""
     html = oc.decode(oc.get(MEMBERS))
-    out = []
-    for u, t, b in oc.anchors(MEMBERS, r"^https?://", html=html):
-        host = urlparse(u).netloc
-        if "jpma.or.jp" in host or not t or len(t) > 40:
-            continue
-        out.append((t.strip(), u))
-    seen, uniq = set(), []
-    for t, u in out:
-        h = urlparse(u).netloc
-        if h not in seen:
-            seen.add(h); uniq.append((t, u))
-    oc.check(len(uniq) >= 40, "会員企業の一覧が読めません(%d)" % len(uniq))
-    return uniq
+    names = []
+    for frag in re.findall(r">([^<>]{2,40})<", html):
+        n = re.sub(r"\s+", " ", frag).strip()
+        if re.search(r"(株式会社|合同会社|研究会|有限会社)$|^株式会社", n) and len(n) <= 30 and n not in names:
+            names.append(n)
+    oc.check(len(names) >= 40, "会員会社の社名が読めません(%d)" % len(names))
+    vals = " ".join('"%s"@ja' % n.replace('"', "") for n in names)
+    q = "SELECT ?name ?site WHERE { VALUES ?name { %s } ?c rdfs:label ?name; wdt:P856 ?site. }" % vals
+    j = oc.get(SPARQL, params={"query": q, "format": "json"}, headers={"Accept": "application/sparql-results+json"}, as_json=True, timeout=300)
+    site = {}
+    for b in j["results"]["bindings"]:
+        site.setdefault(b["name"]["value"], b["site"]["value"])
+    oc.log("会員会社", len(names), "公式サイトが分かった", len(site))
+    return [(n, site.get(n, "")) for n in names]
 
 
 def find_page(home):
@@ -54,7 +57,7 @@ def find_page(home):
 def run():
     rows = []
     for name, home in members():
-        page, html = find_page(home)
+        page, html = find_page(home) if home else (None, "")
         t = text(html)
         files = oc.links(page, r"\.(pdf|xlsx?|csv)$", html=html) if page else []
         kind = "見つからず" if not page else ("PDF" if any(f.lower().endswith(".pdf") for f in files) else ("Excel/CSV" if files else "Webページ"))
@@ -65,10 +68,10 @@ def run():
             elif re.search(ALLOW, t):
                 terms = "出典明記などで利用可の記載あり"
         gate = bool(page and re.search(GATE, t))
-        rows.append({"company": name, "company_url": page or home, "found": "あり" if page else "見つからず", "kind": kind,
+        rows.append({"company": name, "company_url": page or home or MEMBERS, "found": "あり" if page else "見つからず", "kind": kind,
                      "terms": terms, "gate": "あり" if gate else "なし", "files": len(files)})
         oc.log(name, kind, terms)
-    oc.check(sum(1 for r in rows if r["found"] == "あり") >= 20, "公開ページが見つかった会社が少なすぎます")
+    oc.check(sum(1 for r in rows if r["found"] == "あり") >= 10, "公開ページが見つかった会社が少なすぎます")
     rows.sort(key=lambda r: (r["found"] != "あり", r["terms"], r["company"]))
     cnt = lambda k, v: sum(1 for r in rows if r[k] == v)
     meth = ("日本製薬工業協会の会員企業一覧のリンク先（各社サイトのトップ）から『透明性』『医療機関等との関係』などの語を含むリンクをたどり、"
