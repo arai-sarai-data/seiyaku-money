@@ -1,0 +1,44 @@
+{
+ "repo": "arai-sarai-data/seiyaku-money",
+ "title": "製薬マネー公開の調べ",
+ "title_en": "Pharma Payments Disclosure Check",
+ "short": "製薬マネー公開の調べ",
+ "short_en": "Pharma Payments Disclosure Check",
+ "tagline": "製薬会社は医師などへの講演料・原稿料を自社サイトで公開しています。各社の公開ページが、どこにあり、データを再利用してよい条件になっているかをまず調べました。",
+ "tagline_en": "Drug companies publish what they pay doctors for lectures and writing. First, we check where each company publishes it and whether its terms allow reuse.",
+ "color": "#1864ab",
+ "hashtags": [
+  "製薬マネー",
+  "利益相反",
+  "透明性"
+ ],
+ "langs": [
+  "ja",
+  "en",
+  "zh",
+  "ko",
+  "es"
+ ],
+ "search": {
+  "placeholder": "会社名で検索",
+  "placeholder_en": "Search"
+ },
+ "about": {
+  "what": "日本製薬工業協会の会員企業の一覧から各社の『透明性ガイドラインに基づく情報公開』のページを探し、公開の有無・形式（PDF/HTML/閲覧のみ）と、転載・再利用に関する条件の記載を自動で読み取ります。",
+  "method": "利用条件の判定：ページ本文に『転載』『複製』『二次利用』『データベース化』を禁じる文言があるか、許可する文言があるかで分類。判定は機械的なもので、最終的な確認は各社の規約本文で行ってください。",
+  "notes": [
+   "個々の医師の受け取り額は、利用条件で再利用が認められた会社の分だけを、今後掲載します。",
+   "このページは各社の公開状況を調べた結果で、特定の医師や会社の評価ではありません。"
+  ]
+ },
+ "contact": "arai-sarai-data@proton.me",
+ "title_zh": "制药资金公开情况调查",
+ "tagline_zh": "制药公司在官网公开支付给医生的演讲费等。我们先调查各公司公开页面在哪里、是否允许再利用。",
+ "short_zh": "制药资金公开情况调查",
+ "title_ko": "제약 머니 공개 조사",
+ "tagline_ko": "제약회사는 의사에게 준 강연료 등을 자사 사이트에 공개합니다. 각사 공개 페이지의 위치와 재이용 조건부터 조사했습니다.",
+ "short_ko": "제약 머니 공개 조사",
+ "title_es": "Revisión de pagos farmacéuticos publicados",
+ "tagline_es": "Las farmacéuticas publican lo que pagan a médicos. Primero comprobamos dónde lo publican y si sus condiciones permiten reutilizarlo.",
+ "short_es": "Revisión de pagos farmacéuticos publicados"
+}

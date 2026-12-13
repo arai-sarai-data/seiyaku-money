@@ -1,0 +1,93 @@
+"""製薬マネー公開の調べ（第1段階）：日本製薬工業協会の会員企業一覧から各社サイトを開き、
+『透明性ガイドラインに基づく情報公開』（医療機関等・医療関係者への支払い）のページを探して、
+公開の形式と、転載・複製・データベース化などの利用条件の記載を機械的に分類する。
+個々の医師の金額は、ここでは取得も掲載もしない（再利用が許される会社が確認できてから次の段階で扱う）。"""
+import re
+from urllib.parse import urljoin, urlparse
+
+from lib import oc
+
+MEMBERS = "https://www.jpma.or.jp/about/member/list/"
+KEYS = r"透明性|医療機関等との関係|企業活動と医療機関|情報公開|transparency"
+DENY = r"(転載|複製|二次利用|再配布|データベース化|加工|スクレイピング|自動的に収集|機械的に収集)[^。]{0,40}(禁止|禁じ|できません|ご遠慮|お断り|認めて(い)?ません)"
+ALLOW = r"(出典を明記|クリエイティブ・コモンズ|CC BY|自由に(利用|転載)|転載(を)?(許可|可))"
+GATE = r"(同意(する|して|の上)|医療関係者の方|会員登録|ログイン|ID|パスワード)"
+
+
+def text(html):
+    return re.sub(r"\s+", " ", re.sub(r"<script.*?</script>|<style.*?</style>|<[^>]+>", " ", html, flags=re.S | re.I))
+
+
+def members():
+    html = oc.decode(oc.get(MEMBERS))
+    out = []
+    for u, t, b in oc.anchors(MEMBERS, r"^https?://", html=html):
+        host = urlparse(u).netloc
+        if "jpma.or.jp" in host or not t or len(t) > 40:
+            continue
+        out.append((t.strip(), u))
+    seen, uniq = set(), []
+    for t, u in out:
+        h = urlparse(u).netloc
+        if h not in seen:
+            seen.add(h); uniq.append((t, u))
+    oc.check(len(uniq) >= 40, "会員企業の一覧が読めません(%d)" % len(uniq))
+    return uniq
+
+
+def find_page(home):
+    try:
+        html = oc.decode(oc.get(home, timeout=60, retries=2))
+    except oc.DataError:
+        return None, ""
+    cands = [u for u, t, b in oc.anchors(home, r".", html=html) if re.search(KEYS, t) and urlparse(u).netloc.endswith(urlparse(home).netloc.split(".", 1)[-1])]
+    for u in cands[:3]:
+        try:
+            h = oc.decode(oc.get(u, timeout=60, retries=2))
+        except oc.DataError:
+            continue
+        if re.search(r"透明性|医療機関等|講師謝金|原稿執筆料", h):
+            return u, h
+    return None, ""
+
+
+def run():
+    rows = []
+    for name, home in members():
+        page, html = find_page(home)
+        t = text(html)
+        files = oc.links(page, r"\.(pdf|xlsx?|csv)$", html=html) if page else []
+        kind = "見つからず" if not page else ("PDF" if any(f.lower().endswith(".pdf") for f in files) else ("Excel/CSV" if files else "Webページ"))
+        terms = "記載なし"
+        if page:
+            if re.search(DENY, t):
+                terms = "転載・二次利用の制限あり"
+            elif re.search(ALLOW, t):
+                terms = "出典明記などで利用可の記載あり"
+        gate = bool(page and re.search(GATE, t))
+        rows.append({"company": name, "company_url": page or home, "found": "あり" if page else "見つからず", "kind": kind,
+                     "terms": terms, "gate": "あり" if gate else "なし", "files": len(files)})
+        oc.log(name, kind, terms)
+    oc.check(sum(1 for r in rows if r["found"] == "あり") >= 20, "公開ページが見つかった会社が少なすぎます")
+    rows.sort(key=lambda r: (r["found"] != "あり", r["terms"], r["company"]))
+    cnt = lambda k, v: sum(1 for r in rows if r[k] == v)
+    meth = ("日本製薬工業協会の会員企業一覧のリンク先（各社サイトのトップ）から『透明性』『医療機関等との関係』などの語を含むリンクをたどり、"
+            "公開ページを特定しました。利用条件は、ページ本文の『転載』『複製』『二次利用』『データベース化』を禁止する文言、"
+            "または出典明記で利用を認める文言の有無で機械的に分類しています。最終的な判断は各社の規約本文によります。")
+    src = [{"name": "会員会社一覧", "org": "日本製薬工業協会", "url": MEMBERS, "license": "リンク先の確認のみに使用"},
+           {"name": "各社の『透明性ガイドラインに基づく情報公開』ページ", "org": "各製薬会社", "url": MEMBERS, "license": "各社の利用条件に従う（本サイトでは金額を転載していません）"}]
+    cols = [{"key": "company", "label": "会社（公開ページ）", "label_en": "Company", "type": "link"}, {"key": "found", "label": "公開ページ", "label_en": "Page"},
+            {"key": "kind", "label": "形式", "label_en": "Format"}, {"key": "terms", "label": "利用条件の記載", "label_en": "Reuse terms"},
+            {"key": "gate", "label": "閲覧前の同意・登録", "label_en": "Click-through"}, {"key": "files", "label": "ファイル数", "label_en": "Files", "type": "num"}]
+    R = [{"id": "list", "tab": "各社の公開状況", "tab_en": "Disclosure status", "title": "製薬会社の支払い情報、公開と利用条件", "title_en": "Where and how drug companies publish payments",
+          "rows": rows, "columns": cols, "method": meth, "share_label": "company", "share_value": "files", "trend": oc.trend(rows, "terms", len(rows), "社", "社")}]
+    meta = {"data_period": oc.today() + " 時点",
+            "headline": "製薬協の会員%d社のうち、公開ページを確認できたのは%d社。うち%d社は転載・二次利用の制限を記載していました。" % (
+                len(rows), cnt("found", "あり"), cnt("terms", "転載・二次利用の制限あり")),
+            "stats": [{"label": "調べた会社", "value": len(rows), "unit": "社"}, {"label": "公開ページあり", "value": cnt("found", "あり"), "unit": "社"},
+                      {"label": "閲覧前に同意・登録が必要", "value": cnt("gate", "あり"), "unit": "社"}], "sources": src}
+    oc.write(meta, R, search=[{"n": r["company"], "s": r["terms"], "u": r["company_url"], "k": [["形式", r["kind"]]]} for r in rows])
+
+
+if __name__ == "__main__":
+    oc.main(run)
