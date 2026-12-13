@@ -9,7 +9,8 @@ from lib import oc
 
 MEMBERS = "https://www.jpma.or.jp/about/member/company/index.html"
 SPARQL = "https://query.wikidata.org/sparql"
-KEYS = r"透明性|医療機関等との関係|企業活動と医療機関|情報公開|transparency"
+KEYS = r"透明性|医療機関等との関係|企業活動と医療機関|Transparency|transparency"
+TERMS_LINK = r"利用規約|ご利用にあたって|サイトのご利用|ご利用条件|著作権|Terms of Use|terms"
 DENY = r"(転載|複製|二次利用|再配布|データベース化|加工|スクレイピング|自動的に収集|機械的に収集)[^。]{0,40}(禁止|禁じ|できません|ご遠慮|お断り|認めて(い)?ません)"
 ALLOW = r"(出典を明記|クリエイティブ・コモンズ|CC BY|自由に(利用|転載)|転載(を)?(許可|可))"
 GATE = r"(同意(する|して|の上)|医療関係者の方|会員登録|ログイン|ID|パスワード)"
@@ -78,7 +79,7 @@ def find_page(home):
             h = oc.decode(oc.get(u, timeout=60, retries=2))
         except oc.DataError:
             continue
-        if re.search(r"透明性|医療機関等|講師謝金|原稿執筆料", h):
+        if re.search(r"講師謝金|原稿執筆料", h) or (re.search(r"透明性", h) and re.search(r"医療機関", h)):
             return u, h
     return None, ""
 
@@ -92,10 +93,19 @@ def run():
         kind = "見つからず" if not page else ("PDF" if any(f.lower().endswith(".pdf") for f in files) else ("Excel/CSV" if files else "Webページ"))
         terms = "記載なし"
         if page:
-            if re.search(DENY, t):
+            texts = [t]
+            for tu in [u for u, tx, b in oc.anchors(page, r".", html=html) if re.search(TERMS_LINK, tx)][:2]:   # サイト全体の利用規約も読む
+                try:
+                    texts.append(text(oc.decode(oc.get(tu, timeout=60, retries=1))))
+                except oc.DataError:
+                    pass
+            allt = " ".join(texts)
+            if re.search(DENY, allt):
                 terms = "転載・二次利用の制限あり"
-            elif re.search(ALLOW, t):
+            elif re.search(ALLOW, allt):
                 terms = "出典明記などで利用可の記載あり"
+            elif len(texts) > 1:
+                terms = "利用規約に該当の記載なし"
         gate = bool(page and re.search(GATE, t))
         rows.append({"company": name, "company_url": page or home or MEMBERS, "found": "あり" if page else "見つからず", "kind": kind,
                      "terms": terms, "gate": "あり" if gate else "なし", "files": len(files)})
@@ -114,8 +124,8 @@ def run():
     R = [{"id": "list", "tab": "各社の公開状況", "tab_en": "Disclosure status", "title": "製薬会社の支払い情報、公開と利用条件", "title_en": "Where and how drug companies publish payments",
           "rows": rows, "columns": cols, "method": meth, "share_label": "company", "share_value": "files", "trend": oc.trend(rows, "terms", len(rows), "社", "社")}]
     meta = {"data_period": oc.today() + " 時点",
-            "headline": "製薬協の会員%d社のうち、公開ページを確認できたのは%d社。うち%d社は転載・二次利用の制限を記載していました。" % (
-                len(rows), cnt("found", "あり"), cnt("terms", "転載・二次利用の制限あり")),
+            "headline": "製薬協の会員%d社のうち、医師などへの支払いの公開ページを自動で確認できたのは%d社。%d社は閲覧前に同意や登録を求め、%d社は転載・二次利用の制限を記載していました。" % (
+                len(rows), cnt("found", "あり"), cnt("gate", "あり"), cnt("terms", "転載・二次利用の制限あり")),
             "stats": [{"label": "調べた会社", "value": len(rows), "unit": "社"}, {"label": "公開ページあり", "value": cnt("found", "あり"), "unit": "社"},
                       {"label": "閲覧前に同意・登録が必要", "value": cnt("gate", "あり"), "unit": "社"}], "sources": src}
     oc.write(meta, R, search=[{"n": r["company"], "s": r["terms"], "u": r["company_url"], "k": [["形式", r["kind"]]]} for r in rows])
