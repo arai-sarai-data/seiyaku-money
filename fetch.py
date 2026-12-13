@@ -28,14 +28,24 @@ def members():
         if re.search(r"(株式会社|合同会社|研究会|有限会社)$|^株式会社", n) and len(n) <= 30 and n not in names:
             names.append(n)
     oc.check(len(names) >= 40, "会員会社の社名が読めません(%d)" % len(names))
-    vals = " ".join('"%s"@ja' % n.replace('"', "") for n in names)
-    q = "SELECT ?name ?site WHERE { VALUES ?name { %s } ?c rdfs:label ?name; wdt:P856 ?site. }" % vals
+    short = {n: re.sub(r"^(株式会社|一般財団法人)|(株式会社|合同会社|有限会社)$", "", n).strip() for n in names}
+    labels = sorted(set(names) | set(short.values()))
+    vals = " ".join('"%s"@ja' % n.replace('"', "") for n in labels)
+    q = ("SELECT ?name ?site WHERE { VALUES ?name { %s } { ?c rdfs:label ?name } UNION { ?c skos:altLabel ?name } "
+         "?c wdt:P856 ?site. }" % vals)
     j = oc.get(SPARQL, params={"query": q, "format": "json"}, headers={"Accept": "application/sparql-results+json"}, as_json=True, timeout=300)
-    site = {}
+    by = {}
     for b in j["results"]["bindings"]:
-        site.setdefault(b["name"]["value"], b["site"]["value"])
+        u = b["site"]["value"]
+        prev = by.get(b["name"]["value"])
+        if not prev or (".jp" in u and ".jp" not in prev):      # 日本のサイトを優先
+            by[b["name"]["value"]] = u
+    site = {n: by.get(n) or by.get(short[n]) for n in names if by.get(n) or by.get(short[n])}
     oc.log("会員会社", len(names), "公式サイトが分かった", len(site))
     return [(n, site.get(n, "")) for n in names]
+
+
+HUB = r"企業情報|会社情報|会社概要|サステナビリティ|CSR|コンプライアンス|企業倫理|About|about|Company|company"
 
 
 def find_page(home):
@@ -43,8 +53,17 @@ def find_page(home):
         html = oc.decode(oc.get(home, timeout=60, retries=2))
     except oc.DataError:
         return None, ""
-    cands = [u for u, t, b in oc.anchors(home, r".", html=html) if re.search(KEYS, t) and urlparse(u).netloc.endswith(urlparse(home).netloc.split(".", 1)[-1])]
-    for u in cands[:3]:
+    dom = urlparse(home).netloc.split(".", 1)[-1]
+    same = lambda u: urlparse(u).netloc.endswith(dom)
+    an = oc.anchors(home, r".", html=html)
+    cands = [u for u, t, b in an if re.search(KEYS, t) and same(u)]
+    for hub in [u for u, t, b in an if re.search(HUB, t) and same(u)][:4]:      # 1段たどる
+        try:
+            h2 = oc.decode(oc.get(hub, timeout=60, retries=1))
+        except oc.DataError:
+            continue
+        cands += [u for u, t, b in oc.anchors(hub, r".", html=h2) if re.search(KEYS, t) and same(u) and u not in cands]
+    for u in cands[:5]:
         try:
             h = oc.decode(oc.get(u, timeout=60, retries=2))
         except oc.DataError:
