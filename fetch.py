@@ -33,7 +33,17 @@ def members():
     vals = " ".join('"%s"@ja' % n.replace('"', "") for n in labels)
     q = ("SELECT ?name ?site WHERE { VALUES ?name { %s } { ?c rdfs:label ?name } UNION { ?c skos:altLabel ?name } "
          "?c wdt:P856 ?site. }" % vals)
-    j = oc.get(SPARQL, params={"query": q, "format": "json"}, headers={"Accept": "application/sparql-results+json"}, as_json=True, timeout=300)
+    j = None
+    for i in range(4):                       # 問い合わせが長いので POST で送る
+        try:
+            r = oc._session.post(SPARQL, data={"query": q, "format": "json"}, headers={"Accept": "application/sparql-results+json"}, timeout=300)
+            r.raise_for_status()
+            j = r.json()
+            break
+        except Exception as ex:  # noqa
+            oc.log("retry wikidata", i + 1, ex)
+            import time; time.sleep(10 * (i + 1))
+    oc.check(j is not None, "Wikidata に問い合わせできませんでした")
     by = {}
     for b in j["results"]["bindings"]:
         u = b["site"]["value"]
